@@ -1095,3 +1095,70 @@ func TestParseKeyAlias(t *testing.T) {
 		})
 	}
 }
+
+func TestParseKeyDefault(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		opts  []OptionQuery
+		want  *Query
+	}{
+		{
+			name:  "default applied when key missing",
+			value: "",
+			opts:  []OptionQuery{WithKeyDefault("_total", "true")},
+			want: &Query{
+				// underscore key: stored in Values, skipped from Where.
+				Values: map[string][]*ExpressionCmp{
+					"_total": {NewExpressionCmp(OperatorEq, "_total", "true")},
+				},
+			},
+		},
+		{
+			name:  "explicit value wins over default",
+			value: "_total=false",
+			opts:  []OptionQuery{WithKeyDefault("_total", "true")},
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"_total": {NewExpressionCmp(OperatorEq, "_total", "false")},
+				},
+			},
+		},
+		{
+			name:  "alias value wins over default",
+			value: "total=false",
+			opts:  []OptionQuery{WithKeyAlias("total", "_total"), WithKeyDefault("_total", "true")},
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"_total": {NewExpressionCmp(OperatorEq, "_total", "false")},
+				},
+			},
+		},
+		{
+			name:  "default on non-underscore key stays in where",
+			value: "",
+			opts:  []OptionQuery{WithKeyDefault("status", "active")},
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"status": {NewExpressionCmp(OperatorEq, "status", "active")},
+				},
+				Where: []Expression{
+					NewExpressionCmp(OperatorEq, "status", "active"),
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Parse(tt.value, tt.opts...)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Parse() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}

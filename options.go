@@ -15,7 +15,8 @@ type optionQuery struct {
 	KeyValueTransform map[string]func(string) string
 	CommaSplit        map[string]struct{}
 
-	Alias map[string]string
+	Alias   map[string]string
+	Default map[string]string
 }
 
 type OptionQuery func(*optionQuery)
@@ -156,6 +157,26 @@ func WithKeyAlias(pairs ...string) OptionQuery {
 		for i := 0; i+1 < len(pairs); i += 2 {
 			o.Alias[pairs[i]] = pairs[i+1]
 		}
+	}
+}
+
+// WithKeyDefault sets a default value for a key. If the key is not present in the
+// query after parsing (including alias resolution), the default value is applied as
+// if it had been sent.
+//
+// The value is parsed the same way as a normal key=value pair, so per-key operators,
+// value transforms and comma splitting also apply.
+//
+//	query.WithKeyDefault("_total", "true")
+//	// ""            -> "_total=true" (default applied)
+//	// "_total=false" -> "_total=false" (explicit value wins)
+func WithKeyDefault(key, value string) OptionQuery {
+	return func(o *optionQuery) {
+		if o.Default == nil {
+			o.Default = make(map[string]string)
+		}
+
+		o.Default[key] = value
 	}
 }
 

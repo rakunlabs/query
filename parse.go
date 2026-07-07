@@ -191,6 +191,23 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 		result.Limit = o.DefaultLimit
 	}
 
+	// Apply per-key defaults for keys not present in the query (after alias resolution).
+	for key, value := range o.Default {
+		if _, ok := result.Values[getKey(key)]; ok {
+			continue
+		}
+
+		expr, err := parseFilterExpr(key, value, o.KeyType, o.KeyOperator, o.KeyValueTransform, o.CommaSplit)
+		if err != nil {
+			return nil, err
+		}
+
+		processed := resultAddExpr(result, expr, o)
+		if processed != nil {
+			result.Where = append(result.Where, processed)
+		}
+	}
+
 	for key, value := range o.Value {
 		if result.Values == nil {
 			result.Values = make(map[string][]*ExpressionCmp)
