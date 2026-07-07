@@ -14,6 +14,8 @@ type optionQuery struct {
 	KeyOperator       map[string]operatorCmpType
 	KeyValueTransform map[string]func(string) string
 	CommaSplit        map[string]struct{}
+
+	Alias map[string]string
 }
 
 type OptionQuery func(*optionQuery)
@@ -127,6 +129,32 @@ func WithCommaSplit(keys ...string) OptionQuery {
 
 		for _, key := range keys {
 			o.CommaSplit[key] = struct{}{}
+		}
+	}
+}
+
+// WithKeyAlias registers key aliases. Arguments are read in pairs of (alias, target):
+// when the alias key appears in the query it is rewritten to the target key before
+// parsing, as if the alias had never existed.
+//
+// This works for the special keys (limit, offset, sort, fields) and any custom key,
+// e.g. mapping "total" to "_total".
+//
+// The target key has priority: if both the alias and its target are present in the
+// same query, the alias is ignored and the real target value is used.
+//
+//	query.WithKeyAlias("total", "_total", "size", "_limit")
+//	// "total=true" -> "_total=true"
+//	// "size=10"    -> "_limit=10"
+//	// "total=true&_total=false" -> "_total=false" (target wins)
+func WithKeyAlias(pairs ...string) OptionQuery {
+	return func(o *optionQuery) {
+		if o.Alias == nil {
+			o.Alias = make(map[string]string)
+		}
+
+		for i := 0; i+1 < len(pairs); i += 2 {
+			o.Alias[pairs[i]] = pairs[i+1]
 		}
 	}
 }

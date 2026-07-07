@@ -994,3 +994,104 @@ func TestParseWithCommaSplit(t *testing.T) {
 		})
 	}
 }
+
+func TestParseKeyAlias(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		opts  []OptionQuery
+		want  *Query
+	}{
+		{
+			name:  "alias to underscore custom key",
+			value: "total=5",
+			opts:  []OptionQuery{WithKeyAlias("total", "_total")},
+			want: &Query{
+				// alias is rewritten to _total: stored in Values but skipped from Where.
+				Values: map[string][]*ExpressionCmp{
+					"_total": {NewExpressionCmp(OperatorEq, "_total", "5")},
+				},
+			},
+		},
+		{
+			name:  "alias to special limit key",
+			value: "size=10",
+			opts:  []OptionQuery{WithKeyAlias("size", "_limit")},
+			want: &Query{
+				Limit: ptr(10),
+			},
+		},
+		{
+			name:  "alias to special sort key",
+			value: "order=age:desc",
+			opts:  []OptionQuery{WithKeyAlias("order", "_sort")},
+			want: &Query{
+				Sort: []ExpressionSort{{Field: "age", Desc: true}},
+			},
+		},
+		{
+			name:  "target key has priority over alias",
+			value: "total=5&_total=9",
+			opts:  []OptionQuery{WithKeyAlias("total", "_total")},
+			want: &Query{
+				// _total is present, so the alias is ignored and only _total is kept.
+				Values: map[string][]*ExpressionCmp{
+					"_total": {NewExpressionCmp(OperatorEq, "_total", "9")},
+				},
+			},
+		},
+		{
+			name:  "alias preserves bracket operator",
+			value: "total[gte]=3",
+			opts:  []OptionQuery{WithKeyAlias("total", "_total")},
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"_total": {NewExpressionCmp(OperatorGte, "_total", "3")},
+				},
+			},
+		},
+		{
+			name:  "alias to non-underscore key stays in where",
+			value: "q=foo",
+			opts:  []OptionQuery{WithKeyAlias("q", "name")},
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"name": {NewExpressionCmp(OperatorEq, "name", "foo")},
+				},
+				Where: []Expression{
+					NewExpressionCmp(OperatorEq, "name", "foo"),
+				},
+			},
+		},
+		{
+			name:  "multiple alias pairs",
+			value: "size=10&from=5",
+			opts:  []OptionQuery{WithKeyAlias("size", "_limit", "from", "_offset")},
+			want: &Query{
+				Limit:  ptr(10),
+				Offset: ptr(5),
+			},
+		},
+		{
+			name:  "no-prefix mode alias to limit",
+			value: "size=10",
+			opts:  []OptionQuery{WithUnderscorePrefix(false), WithKeyAlias("size", "limit")},
+			want: &Query{
+				Limit: ptr(10),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Parse(tt.value, tt.opts...)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Parse() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}

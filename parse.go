@@ -65,8 +65,25 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 		}
 	}
 
+	pairs := split(query, '&')
+
+	// Pre-scan the top-level keys so aliasing can give priority to a target key that
+	// is already present in the query.
+	var presentKeys map[string]struct{}
+	if len(o.Alias) > 0 {
+		presentKeys = make(map[string]struct{}, len(pairs))
+		for _, pair := range pairs {
+			if pair == "" || isParenthesesAny(pair) {
+				continue
+			}
+
+			key, _, _ := strings.Cut(pair, "=")
+			presentKeys[getKey(key)] = struct{}{}
+		}
+	}
+
 	// Split the query by & to get key-value pairs
-	for _, pair := range split(query, '&') {
+	for _, pair := range pairs {
 		// Handle each parameter
 		if pair == "" {
 			continue
@@ -101,6 +118,19 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 		}
 
 		key, value, _ := strings.Cut(pair, "=")
+
+		// Apply key aliasing: rewrite the alias key to its target key, unless the
+		// target is already present in the query (the target key has priority).
+		if presentKeys != nil {
+			field := getKey(key)
+			if target, ok := o.Alias[field]; ok {
+				if _, exists := presentKeys[getKey(target)]; exists {
+					continue
+				}
+
+				key = target + key[len(field):]
+			}
+		}
 
 		switch key {
 		case kFields:
