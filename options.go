@@ -141,12 +141,14 @@ func WithCommaSplit(keys ...string) OptionQuery {
 // This works for the special keys (limit, offset, sort, fields) and any custom key,
 // e.g. mapping "total" to "_total".
 //
-// The target key has priority: if both the alias and its target are present in the
-// same query, the alias is ignored and the real target value is used.
+// A target may include a fixed bracket operator. The target operator takes priority
+// if the input alias also contains an operator. An exact target expression has
+// priority when both the alias and its target are present in the same query.
 //
-//	query.WithKeyAlias("total", "_total", "size", "_limit")
-//	// "total=true" -> "_total=true"
-//	// "size=10"    -> "_limit=10"
+//	query.WithKeyAlias("total", "_total", "size", "_limit", "insert_from", "insert_date[gte]")
+//	// "total=true"       -> "_total=true"
+//	// "size=10"          -> "_limit=10"
+//	// "insert_from=date" -> "insert_date[gte]=date"
 //	// "total=true&_total=false" -> "_total=false" (target wins)
 func WithKeyAlias(pairs ...string) OptionQuery {
 	return func(o *optionQuery) {

@@ -67,8 +67,8 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 
 	pairs := split(query, '&')
 
-	// Pre-scan the top-level keys so aliasing can give priority to a target key that
-	// is already present in the query.
+	// Pre-scan the top-level keys so aliasing can give priority to an exact target
+	// expression that is already present in the query.
 	var presentKeys map[string]struct{}
 	if len(o.Alias) > 0 {
 		presentKeys = make(map[string]struct{}, len(pairs))
@@ -78,7 +78,7 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 			}
 
 			key, _, _ := strings.Cut(pair, "=")
-			presentKeys[getKey(key)] = struct{}{}
+			presentKeys[key] = struct{}{}
 		}
 	}
 
@@ -120,15 +120,21 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 		key, value, _ := strings.Cut(pair, "=")
 
 		// Apply key aliasing: rewrite the alias key to its target key, unless the
-		// target is already present in the query (the target key has priority).
+		// exact target expression is already present in the query. An operator on
+		// the alias target is fixed and takes priority over an operator in the input.
 		if presentKeys != nil {
 			field := getKey(key)
 			if target, ok := o.Alias[field]; ok {
-				if _, exists := presentKeys[getKey(target)]; exists {
+				targetKey := target
+				if _, _, hasOperator := parseFieldWithOperator(target); !hasOperator {
+					targetKey += key[len(field):]
+				}
+
+				if _, exists := presentKeys[targetKey]; exists {
 					continue
 				}
 
-				key = target + key[len(field):]
+				key = targetKey
 			}
 		}
 

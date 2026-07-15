@@ -83,6 +83,25 @@ q, err := query.Parse("tags=admin,editor", query.WithKeyOperator("tags", query.O
 
 Explicit bracket operators always take priority over `WithKeyOperator`. If the query contains `name[eq]=foo`, the `eq` operator is used regardless of the `WithKeyOperator` setting.
 
+#### WithKeyAlias
+
+Rewrites public query keys before parsing. The target can include a fixed operator,
+which is useful for exposing range filters without bracket syntax:
+
+```go
+q, err := query.Parse("insert_from=2026-01-01&insert_to=2026-01-31",
+    query.WithKeyAlias(
+        "insert_from", "insert_date[gte]",
+        "insert_to", "insert_date[lte]",
+    ),
+)
+// Result: insert_date[gte]=2026-01-01&insert_date[lte]=2026-01-31
+```
+
+When an alias target contains an operator, that operator is fixed. For example,
+`insert_from[lt]=2026-01-01` still becomes `insert_date[gte]=2026-01-01`.
+If the exact target expression is also present, its value takes priority over the alias.
+
 #### WithKeyValueTransform
 
 Sets a value transform function for a specific key. The function is applied to the raw value string before parsing, regardless of whether a bracket operator is present.

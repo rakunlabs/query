@@ -1080,6 +1080,69 @@ func TestParseKeyAlias(t *testing.T) {
 				Limit: ptr(10),
 			},
 		},
+		{
+			name:  "aliases with fixed operators",
+			value: "insert_from=2026-01-01&insert_to=2026-01-31",
+			opts: []OptionQuery{WithKeyAlias(
+				"insert_from", "insert_date[gte]",
+				"insert_to", "insert_date[lte]",
+			)},
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"insert_date": {
+						NewExpressionCmp(OperatorGte, "insert_date", "2026-01-01"),
+						NewExpressionCmp(OperatorLte, "insert_date", "2026-01-31"),
+					},
+				},
+				Where: []Expression{
+					NewExpressionCmp(OperatorGte, "insert_date", "2026-01-01"),
+					NewExpressionCmp(OperatorLte, "insert_date", "2026-01-31"),
+				},
+			},
+		},
+		{
+			name:  "fixed alias operator overrides input operator",
+			value: "insert_from[lt]=2026-01-01",
+			opts:  []OptionQuery{WithKeyAlias("insert_from", "insert_date[gte]")},
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"insert_date": {NewExpressionCmp(OperatorGte, "insert_date", "2026-01-01")},
+				},
+				Where: []Expression{
+					NewExpressionCmp(OperatorGte, "insert_date", "2026-01-01"),
+				},
+			},
+		},
+		{
+			name:  "exact operator target has priority over alias",
+			value: "insert_from=2026-01-01&insert_date[gte]=2026-02-01",
+			opts:  []OptionQuery{WithKeyAlias("insert_from", "insert_date[gte]")},
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"insert_date": {NewExpressionCmp(OperatorGte, "insert_date", "2026-02-01")},
+				},
+				Where: []Expression{
+					NewExpressionCmp(OperatorGte, "insert_date", "2026-02-01"),
+				},
+			},
+		},
+		{
+			name:  "different target operator coexists with alias",
+			value: "insert_from=2026-01-01&insert_date[lte]=2026-01-31",
+			opts:  []OptionQuery{WithKeyAlias("insert_from", "insert_date[gte]")},
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"insert_date": {
+						NewExpressionCmp(OperatorGte, "insert_date", "2026-01-01"),
+						NewExpressionCmp(OperatorLte, "insert_date", "2026-01-31"),
+					},
+				},
+				Where: []Expression{
+					NewExpressionCmp(OperatorGte, "insert_date", "2026-01-01"),
+					NewExpressionCmp(OperatorLte, "insert_date", "2026-01-31"),
+				},
+			},
+		},
 	}
 
 	for _, tt := range tests {
