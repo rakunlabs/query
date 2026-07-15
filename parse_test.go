@@ -1051,6 +1051,19 @@ func TestParseKeyAlias(t *testing.T) {
 			},
 		},
 		{
+			name:  "alias preserves input operator for date field",
+			value: "insert[gte]=2026-01-01",
+			opts:  []OptionQuery{WithKeyAlias("insert", "insert_date")},
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"insert_date": {NewExpressionCmp(OperatorGte, "insert_date", "2026-01-01")},
+				},
+				Where: []Expression{
+					NewExpressionCmp(OperatorGte, "insert_date", "2026-01-01"),
+				},
+			},
+		},
+		{
 			name:  "alias to non-underscore key stays in where",
 			value: "q=foo",
 			opts:  []OptionQuery{WithKeyAlias("q", "name")},
