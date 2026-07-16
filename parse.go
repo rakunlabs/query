@@ -138,7 +138,11 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 			}
 		}
 
-		switch key {
+		// Match the reserved keys by their field name so that a bracket operator on
+		// the key (typed directly as "_limit[eq]=10" or carried over from an alias
+		// input such as "size[gte]=10") still routes to the special handling instead
+		// of silently becoming a filter value.
+		switch getKey(key) {
 		case kFields:
 			// Handle field selection
 			if value == "" {

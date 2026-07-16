@@ -125,6 +125,73 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestParseLimitKey(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		opts  []OptionQuery
+		want  *Query
+	}{
+		{
+			name:  "default mode _limit",
+			value: "_limit=10",
+			want:  &Query{Limit: ptr(10)},
+		},
+		{
+			name:  "default mode _limit with ignored operator",
+			value: "_limit[eq]=10",
+			want:  &Query{Limit: ptr(10)},
+		},
+		{
+			name:  "default mode plain limit is a filter, not the limit key",
+			value: "limit=10",
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"limit": {NewExpressionCmp(OperatorEq, "limit", "10")},
+				},
+				Where: []Expression{
+					NewExpressionCmp(OperatorEq, "limit", "10"),
+				},
+			},
+		},
+		{
+			name:  "no-prefix mode limit",
+			value: "limit=10",
+			opts:  []OptionQuery{WithUnderscorePrefix(false)},
+			want:  &Query{Limit: ptr(10)},
+		},
+		{
+			name:  "no-prefix mode limit with ignored operator",
+			value: "limit[eq]=10",
+			opts:  []OptionQuery{WithUnderscorePrefix(false)},
+			want:  &Query{Limit: ptr(10)},
+		},
+		{
+			name:  "no-prefix mode _limit is a filter, not the limit key",
+			value: "_limit=10",
+			opts:  []OptionQuery{WithUnderscorePrefix(false)},
+			want: &Query{
+				Values: map[string][]*ExpressionCmp{
+					"_limit": {NewExpressionCmp(OperatorEq, "_limit", "10")},
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Parse(tt.value, tt.opts...)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Parse() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseWithKeyOperator(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1014,9 +1081,9 @@ func TestParseKeyAlias(t *testing.T) {
 			},
 		},
 		{
-			name:  "alias to special limit key",
-			value: "size=10",
-			opts:  []OptionQuery{WithKeyAlias("size", "_limit")},
+			name:  "alias to limit key",
+			value: "limit=10",
+			opts:  []OptionQuery{WithKeyAlias("limit", "_limit")},
 			want: &Query{
 				Limit: ptr(10),
 			},
@@ -1089,6 +1156,69 @@ func TestParseKeyAlias(t *testing.T) {
 			name:  "no-prefix mode alias to limit",
 			value: "size=10",
 			opts:  []OptionQuery{WithUnderscorePrefix(false), WithKeyAlias("size", "limit")},
+			want: &Query{
+				Limit: ptr(10),
+			},
+		},
+		{
+			name:  "alias to _limit and _offset in default mode",
+			value: "size=10&from=5",
+			opts: []OptionQuery{WithKeyAlias(
+				"size", "_limit",
+				"from", "_offset",
+			)},
+			want: &Query{
+				Limit:  ptr(10),
+				Offset: ptr(5),
+			},
+		},
+		{
+			name:  "no-prefix alias to limit and offset with operator carry",
+			value: "size[gte]=10&from[lt]=5",
+			opts: []OptionQuery{WithUnderscorePrefix(false), WithKeyAlias(
+				"size", "limit",
+				"from", "offset",
+			)},
+			want: &Query{
+				Limit:  ptr(10),
+				Offset: ptr(5),
+			},
+		},
+		{
+			name:  "alias input operator routes to limit",
+			value: "size[gte]=10",
+			opts:  []OptionQuery{WithKeyAlias("size", "_limit")},
+			want: &Query{
+				Limit: ptr(10),
+			},
+		},
+		{
+			name:  "alias input operator routes to offset",
+			value: "from[lt]=5",
+			opts:  []OptionQuery{WithKeyAlias("from", "_offset")},
+			want: &Query{
+				Offset: ptr(5),
+			},
+		},
+		{
+			name:  "alias input operator routes to fields",
+			value: "cols[in]=a,b",
+			opts:  []OptionQuery{WithKeyAlias("cols", "_fields")},
+			want: &Query{
+				Select: []string{"a", "b"},
+			},
+		},
+		{
+			name:  "alias input operator routes to sort",
+			value: "order[eq]=age:desc",
+			opts:  []OptionQuery{WithKeyAlias("order", "_sort")},
+			want: &Query{
+				Sort: []ExpressionSort{{Field: "age", Desc: true}},
+			},
+		},
+		{
+			name:  "operator on special key is ignored",
+			value: "_limit[eq]=10",
 			want: &Query{
 				Limit: ptr(10),
 			},
