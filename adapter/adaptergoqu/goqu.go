@@ -3,12 +3,15 @@ package adaptergoqu
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
 	"github.com/rakunlabs/query"
 )
 
+// Expression converts filters to goqu expressions. Invalid filters produce an
+// expression that makes the containing dataset's ToSQL return an error.
 func Expression(q *query.Query, opts ...Option) []exp.Expression {
 	opt := &option{}
 	for _, o := range opts {
@@ -19,6 +22,10 @@ func Expression(q *query.Query, opts ...Option) []exp.Expression {
 		q = opt.Edit(q)
 	}
 
+	return expression(q, opt)
+}
+
+func expression(q *query.Query, opt *option) []exp.Expression {
 	if q == nil {
 		return nil
 	}
@@ -26,7 +33,7 @@ func Expression(q *query.Query, opts ...Option) []exp.Expression {
 	if len(q.Where) > 0 {
 		where := []exp.Expression{}
 		stack := [][]goqu.Expression{{}}
-		q.Walk(func(t query.Token) error {
+		err := q.Walk(func(t query.Token) error {
 			currentStack := &stack[len(stack)-1]
 			switch t.Type {
 			case query.WalkCurrent:
@@ -37,6 +44,8 @@ func Expression(q *query.Query, opts ...Option) []exp.Expression {
 					}
 
 					*currentStack = append(*currentStack, e)
+				} else {
+					return fmt.Errorf("unexpected expression type: %T", t.Expression)
 				}
 			case query.WalkStart:
 				// add new stack
@@ -66,6 +75,11 @@ func Expression(q *query.Query, opts ...Option) []exp.Expression {
 
 			return nil
 		})
+		if err != nil {
+			// A dataset is an AppendableExpression: goqu propagates its error
+			// into the enclosing SQL builder, including for direct consumers.
+			return []exp.Expression{goqu.From().SetError(err)}
+		}
 
 		return where
 	}
@@ -103,14 +117,18 @@ func Select(q *query.Query, qq *goqu.SelectDataset, opts ...Option) *goqu.Select
 				s = rename
 			}
 
-			selectsAny = append(selectsAny, goqu.I(s))
+			field, err := identifier(s)
+			if err != nil {
+				return qq.SetError(err)
+			}
+			selectsAny = append(selectsAny, field)
 		}
 
 		qq = qq.Select(selectsAny...)
 	}
 
 	if len(q.Where) > 0 {
-		qq = qq.Where(Expression(q, opts...)...)
+		qq = qq.Where(expression(q, opt)...)
 	}
 
 	if len(q.Sort) > 0 {
@@ -121,10 +139,14 @@ func Select(q *query.Query, qq *goqu.SelectDataset, opts ...Option) *goqu.Select
 				field = rename
 			}
 
+			fieldI, err := identifier(field)
+			if err != nil {
+				return qq.SetError(err)
+			}
 			if o.Desc {
-				order = append(order, goqu.I(field).Desc())
+				order = append(order, fieldI.Desc())
 			} else {
-				order = append(order, goqu.I(field).Asc())
+				order = append(order, fieldI.Asc())
 			}
 		}
 
@@ -160,12 +182,18 @@ func exprLogicToGoqu(e *query.ExpressionLogic, stack []goqu.Expression) (goqu.Ex
 }
 
 func exprCmpToGoqu(e *query.ExpressionCmp, rename map[string]string) (goqu.Expression, error) {
+	if e == nil {
+		return nil, fmt.Errorf("nil comparison expression")
+	}
 	field := e.Field
 	if rename, ok := rename[field]; ok {
 		field = rename
 	}
 
-	fieldI := goqu.I(field)
+	fieldI, err := identifier(field)
+	if err != nil {
+		return nil, err
+	}
 
 	// Handle comma-split []string values for operators that support it.
 	if values, ok := e.Value.([]string); ok && len(values) > 1 {
@@ -224,6 +252,16 @@ func exprCmpToGoqu(e *query.ExpressionCmp, rename map[string]string) (goqu.Expre
 	}
 
 	return nil, fmt.Errorf("unsupported operator: [%s]", e.Operator)
+}
+
+// goqu quotes identifiers without escaping their contents. Reject quoting and
+// escape characters across dialects, while retaining dotted names and stars.
+func identifier(field string) (exp.IdentifierExpression, error) {
+	if field == "" || strings.ContainsAny(field, "\"'`[]\\") || strings.ContainsFunc(field, unicode.IsControl) {
+		return nil, fmt.Errorf("unsafe identifier: %q", field)
+	}
+
+	return goqu.I(field), nil
 }
 
 // commaSplitGoquFn returns a function that creates a goqu expression for a single value,

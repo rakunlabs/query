@@ -1,5 +1,7 @@
 package query
 
+import "fmt"
+
 type WalkType int
 
 const (
@@ -64,6 +66,9 @@ func (q *Query) Walk(fn func(Token) error) error {
 
 		expr := currentStack.Current[currentStack.Position]
 		if e, ok := expr.(*ExpressionLogic); ok {
+			if e == nil {
+				return fmt.Errorf("nil logical expression")
+			}
 			stack = append(stack, stackHolder{
 				Current:  e.List,
 				Position: 0,

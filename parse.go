@@ -56,14 +56,11 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 
 	result := New()
 
-	// Fast path: skip unescape when the query contains no percent-encoded or plus-encoded chars.
-	if strings.ContainsAny(query, "%+") {
-		var err error
-		query, err = url.QueryUnescape(query)
-		if err != nil {
-			return nil, err
-		}
-	}
+	// Encoded parentheses have historically been accepted as grouping syntax.
+	// Keep values encoded until after splitting logical operators so an escaped
+	// ampersand or pipe cannot introduce another filter.
+	query = strings.ReplaceAll(query, "%28", "(")
+	query = strings.ReplaceAll(query, "%29", ")")
 
 	pairs := split(query, '&')
 
@@ -78,6 +75,10 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 			}
 
 			key, _, _ := strings.Cut(pair, "=")
+			key, err := url.QueryUnescape(key)
+			if err != nil {
+				return nil, err
+			}
 			presentKeys[key] = struct{}{}
 		}
 	}
@@ -118,6 +119,10 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 		}
 
 		key, value, _ := strings.Cut(pair, "=")
+		key, err := url.QueryUnescape(key)
+		if err != nil {
+			return nil, err
+		}
 
 		// Apply key aliasing: rewrite the alias key to its target key, unless the
 		// exact target expression is already present in the query. An operator on
@@ -142,7 +147,14 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 		// the key (typed directly as "_limit[eq]=10" or carried over from an alias
 		// input such as "size[gte]=10") still routes to the special handling instead
 		// of silently becoming a filter value.
-		switch getKey(key) {
+		field := getKey(key)
+		if field == kFields || field == kSort || field == kLimit || field == kOffset {
+			value, err = url.QueryUnescape(value)
+			if err != nil {
+				return nil, err
+			}
+		}
+		switch field {
 		case kFields:
 			// Handle field selection
 			if value == "" {
@@ -182,7 +194,7 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 			result.Offset = &offset
 		default:
 			// Handle filtering
-			expr, err := parseFilterExpr(key, value, o.KeyType, o.KeyOperator, o.KeyValueTransform, o.CommaSplit)
+			expr, err := parseFilterExpr(key, value, o.KeyType, o.KeyOperator, o.KeyValueTransform, o.CommaSplit, true)
 			if err != nil {
 				return nil, err
 			}
@@ -207,7 +219,7 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 			continue
 		}
 
-		expr, err := parseFilterExpr(key, value, o.KeyType, o.KeyOperator, o.KeyValueTransform, o.CommaSplit)
+		expr, err := parseFilterExpr(key, value, o.KeyType, o.KeyOperator, o.KeyValueTransform, o.CommaSplit, false)
 		if err != nil {
 			return nil, err
 		}
@@ -385,8 +397,12 @@ func parseFilter(value string, keyType map[string]ValueType, keyOperator map[str
 		}
 
 		partKey, partVal, _ := strings.Cut(part, "=")
+		partKey, err := url.QueryUnescape(partKey)
+		if err != nil {
+			return nil, err
+		}
 
-		exp, err := parseFilterExpr(partKey, partVal, keyType, keyOperator, keyValueTransform, commaSplit)
+		exp, err := parseFilterExpr(partKey, partVal, keyType, keyOperator, keyValueTransform, commaSplit, true)
 		if err != nil {
 			return nil, err
 		}
@@ -398,14 +414,24 @@ func parseFilter(value string, keyType map[string]ValueType, keyOperator map[str
 }
 
 // parseFilterExpr parses filter expressions from key-value pairs.
-func parseFilterExpr(key, value string, keyType map[string]ValueType, keyOperator map[string]operatorCmpType, keyValueTransform map[string]func(string) string, commaSplit map[string]struct{}) (Expression, error) {
+func parseFilterExpr(key, value string, keyType map[string]ValueType, keyOperator map[string]operatorCmpType, keyValueTransform map[string]func(string) string, commaSplit map[string]struct{}, encoded bool) (Expression, error) {
+	parse := func(key, value string) (*ExpressionCmp, error) {
+		if encoded {
+			var err error
+			value, err = url.QueryUnescape(value)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return parseExpression(key, value, keyType[getKey(key)], keyOperator, keyValueTransform, commaSplit)
+	}
 	switch {
 	case strings.Contains(value, "|"):
 		// Handle OR conditions
 		parts := strings.Split(value, "|")
 		exs := make([]Expression, 0, len(parts))
 
-		exp, err := parseExpression(key, parts[0], keyType[getKey(key)], keyOperator, keyValueTransform, commaSplit)
+		exp, err := parse(key, parts[0])
 		if err != nil {
 			return nil, err
 		}
@@ -415,7 +441,13 @@ func parseFilterExpr(key, value string, keyType map[string]ValueType, keyOperato
 		for _, part := range parts[1:] {
 			if pKey, pVal, ok := strings.Cut(part, "="); ok {
 				// Different field
-				exp, err := parseExpression(pKey, pVal, keyType[getKey(pKey)], keyOperator, keyValueTransform, commaSplit)
+				if encoded {
+					pKey, err = url.QueryUnescape(pKey)
+					if err != nil {
+						return nil, err
+					}
+				}
+				exp, err := parse(pKey, pVal)
 				if err != nil {
 					return nil, err
 				}
@@ -423,7 +455,7 @@ func parseFilterExpr(key, value string, keyType map[string]ValueType, keyOperato
 				exs = append(exs, exp)
 			} else {
 				// Same field
-				exp, err := parseExpression(key, part, keyType[getKey(key)], keyOperator, keyValueTransform, commaSplit)
+				exp, err := parse(key, part)
 				if err != nil {
 					return nil, err
 				}
@@ -437,7 +469,7 @@ func parseFilterExpr(key, value string, keyType map[string]ValueType, keyOperato
 			List:     exs,
 		}, nil
 	default:
-		return parseExpression(key, value, keyType[getKey(key)], keyOperator, keyValueTransform, commaSplit)
+		return parse(key, value)
 	}
 }
 

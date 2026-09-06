@@ -1,5 +1,7 @@
 package query
 
+import "strconv"
+
 type Query struct {
 	Values map[string][]*ExpressionCmp
 
@@ -10,14 +12,24 @@ type Query struct {
 	Limit  *uint64
 }
 
+// GetValues flattens string and boolean values, omitting nulls.
 func (q *Query) GetValues(v string) []string {
 	if values, ok := q.Values[v]; ok {
 		result := make([]string, 0, len(values))
 
 		for _, v := range values {
-			if vList, ok := v.Value.([]string); ok {
-				result = append(result, vList...)
-			} else {
+			switch value := v.Value.(type) {
+			case nil:
+				continue
+			case []string:
+				result = append(result, value...)
+			case bool:
+				result = append(result, strconv.FormatBool(value))
+			case []bool:
+				for _, b := range value {
+					result = append(result, strconv.FormatBool(b))
+				}
+			default:
 				result = append(result, v.Value.(string))
 			}
 		}
@@ -28,14 +40,25 @@ func (q *Query) GetValues(v string) []string {
 	return nil
 }
 
+// GetValue returns the first string or boolean scalar, skipping nulls and empty lists.
+// It returns an empty string when no scalar exists.
 func (q *Query) GetValue(v string) string {
 	if values, ok := q.Values[v]; ok {
 		for _, v := range values {
-			if vList, ok := v.Value.([]string); ok {
-				if len(vList) > 0 {
-					return vList[0]
+			switch value := v.Value.(type) {
+			case nil:
+				continue
+			case []string:
+				if len(value) > 0 {
+					return value[0]
 				}
-			} else {
+			case bool:
+				return strconv.FormatBool(value)
+			case []bool:
+				if len(value) > 0 {
+					return strconv.FormatBool(value[0])
+				}
+			default:
 				return v.Value.(string)
 			}
 		}

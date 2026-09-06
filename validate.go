@@ -154,24 +154,12 @@ func WithMin(min string) optionValidateFunc {
 		case valueType:
 			v.value[key] = append(v.value[key], func(q *Query) error {
 				for _, cmp := range q.Values[key] {
-					if cmp.Operator == OperatorEq && cmp.Value != nil {
-						cmpStr, ok := cmp.Value.(string)
+					if (cmp.Operator == OperatorEq || cmp.Operator == OperatorIn) && cmp.Value != nil {
+						cmpIn, ok := validationStrings(cmp.Value)
 						if !ok {
-							return fmt.Errorf("value [%v] is not a string for number", cmp.Value)
-						}
-
-						cmpBig, ok := new(big.Float).SetString(cmpStr)
-						if !ok {
-							return fmt.Errorf("value [%s] is not a number", cmpStr)
-						}
-
-						if cmpBig.Cmp(vMinBig) < 0 {
-							return fmt.Errorf("value [%s] is less than min [%s]", cmpStr, min)
-						}
-					}
-					if cmp.Operator == OperatorIn && cmp.Value != nil {
-						cmpIn, ok := cmp.Value.([]string)
-						if !ok {
+							if cmp.Operator == OperatorEq {
+								return fmt.Errorf("value [%v] is not a string for number", cmp.Value)
+							}
 							return fmt.Errorf("value [%v] is not a slice for number", cmp.Value)
 						}
 						for _, val := range cmpIn {
@@ -227,24 +215,12 @@ func WithMax(max string) optionValidateFunc {
 		case valueType:
 			v.value[key] = append(v.value[key], func(q *Query) error {
 				for _, cmp := range q.Values[key] {
-					if cmp.Operator == OperatorEq && cmp.Value != nil {
-						cmpStr, ok := cmp.Value.(string)
+					if (cmp.Operator == OperatorEq || cmp.Operator == OperatorIn) && cmp.Value != nil {
+						cmpIn, ok := validationStrings(cmp.Value)
 						if !ok {
-							return fmt.Errorf("value [%v] is not a string for number", cmp.Value)
-						}
-
-						cmpBig, ok := new(big.Float).SetString(cmpStr)
-						if !ok {
-							return fmt.Errorf("value [%s] is not a number", cmpStr)
-						}
-
-						if cmpBig.Cmp(vMaxBig) > 0 {
-							return fmt.Errorf("value [%s] is greater than max [%s]", cmpStr, max)
-						}
-					}
-					if cmp.Operator == OperatorIn && cmp.Value != nil {
-						cmpIn, ok := cmp.Value.([]string)
-						if !ok {
+							if cmp.Operator == OperatorEq {
+								return fmt.Errorf("value [%v] is not a string for number", cmp.Value)
+							}
 							return fmt.Errorf("value [%v] is not a slice for number", cmp.Value)
 						}
 						for _, val := range cmpIn {
@@ -311,21 +287,8 @@ func WithIn(values ...string) optionValidateFunc {
 		case valueType:
 			v.value[key] = append(v.value[key], func(q *Query) error {
 				for _, cmp := range q.Values[key] {
-					if cmp.Operator == OperatorEq && cmp.Value != nil {
-						cmpStr, ok := cmp.Value.(string)
-						if !ok {
-							return fmt.Errorf("value [%v] is not a string for in", cmp.Value)
-						}
-
-						if _, ok := valuesMap[cmpStr]; !ok {
-							return fmt.Errorf("value [%s] is not in %v", cmpStr, values)
-						}
-
-						return nil
-					}
-
-					if cmp.Operator == OperatorIn && cmp.Value != nil {
-						cmpIn, ok := cmp.Value.([]string)
+					if (cmp.Operator == OperatorEq || cmp.Operator == OperatorIn) && cmp.Value != nil {
+						cmpIn, ok := validationStrings(cmp.Value)
 						if !ok {
 							return fmt.Errorf("value [%v] is not a string for in", cmp.Value)
 						}
@@ -335,8 +298,6 @@ func WithIn(values ...string) optionValidateFunc {
 								return fmt.Errorf("value [%s] is not in %v", val, values)
 							}
 						}
-
-						return nil
 					}
 				}
 
@@ -391,21 +352,8 @@ func WithNotIn(values ...string) optionValidateFunc {
 		case valueType:
 			v.value[key] = append(v.value[key], func(q *Query) error {
 				for _, cmp := range q.Values[key] {
-					if cmp.Operator == OperatorEq && cmp.Value != nil {
-						cmpStr, ok := cmp.Value.(string)
-						if !ok {
-							return fmt.Errorf("value [%v] is not a string for in", cmp.Value)
-						}
-
-						if _, ok := valuesMap[cmpStr]; ok {
-							return fmt.Errorf("value [%s] is in %v", cmpStr, values)
-						}
-
-						return nil
-					}
-
-					if cmp.Operator == OperatorIn && cmp.Value != nil {
-						cmpIn, ok := cmp.Value.([]string)
+					if (cmp.Operator == OperatorEq || cmp.Operator == OperatorIn) && cmp.Value != nil {
+						cmpIn, ok := validationStrings(cmp.Value)
 						if !ok {
 							return fmt.Errorf("value [%v] is not a string for in", cmp.Value)
 						}
@@ -415,8 +363,6 @@ func WithNotIn(values ...string) optionValidateFunc {
 								return fmt.Errorf("value [%s] is in %v", val, values)
 							}
 						}
-
-						return nil
 					}
 				}
 
@@ -425,6 +371,18 @@ func WithNotIn(values ...string) optionValidateFunc {
 		}
 
 		return nil
+	}
+}
+
+// Both eq and in can contain a scalar or a list, depending on parsing options.
+func validationStrings(value any) ([]string, bool) {
+	switch value := value.(type) {
+	case string:
+		return []string{value}, true
+	case []string:
+		return value, true
+	default:
+		return nil, false
 	}
 }
 

@@ -62,6 +62,12 @@ There are a list of `[ ]` operators that can be used in the query string:
 `[]` empty operator means `in` operator.  
 Paranteses `()` can be used to group expressions, `|` is used for OR operation and `&` is used for AND operation.
 
+Pass `URL.RawQuery` without unescaping it first. Literal ampersands and pipes in
+values must be encoded as `%26` and `%7C`: `name=R%26D` matches `R&D`, while
+`name=foo|bar` is an OR expression. Values are URL-decoded once, after logical
+operators are separated. Encoded parentheses (`%28` and `%29`) remain supported
+as grouping syntax; comma-separated values retain their existing list behavior.
+
 ### Parse Options
 
 Options can be passed to `query.Parse` to customize parsing behavior:
@@ -150,6 +156,11 @@ q, err := query.Parse("name[ilike]=foo",
 - `WithNotOperator` is used to validate the operator that is not allowed.
 - `WithMax` is used to validate the maximum of value, value must be a number.
 - `WithMin` is used to validate the minimum of value, value must be a number.
+
+For per-field value validation, `WithIn`, `WithNotIn`, `WithMin`, and `WithMax`
+check non-null `eq` and `in` comparisons. Combine them with `WithOperator` when
+other operators must be rejected. These value checks do not replace application
+authorization or trusted access-control predicates.
 
 `query.WithOffset` is used to validate the offset value.
 - `WithMax` is used to validate the maximum of offset, value must be a number.
