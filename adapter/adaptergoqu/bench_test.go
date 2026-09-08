@@ -71,6 +71,9 @@ func BenchmarkE2E(b *testing.B) {
 					b.Fatal(err)
 				}
 				benchSQL, benchParams, benchE2EErr = adaptergoqu.Select(q, goqu.From("test"), bm.aOpts...).ToSQL()
+				if benchE2EErr != nil {
+					b.Fatal(benchE2EErr)
+				}
 			}
 		})
 	}
@@ -110,6 +113,9 @@ func BenchmarkSelectOnly(b *testing.B) {
 			b.ResetTimer()
 			for b.Loop() {
 				benchSQL, benchParams, benchE2EErr = adaptergoqu.Select(q, goqu.From("test"), bm.aOpts...).ToSQL()
+				if benchE2EErr != nil {
+					b.Fatal(benchE2EErr)
+				}
 			}
 		})
 	}

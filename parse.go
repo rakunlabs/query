@@ -45,6 +45,12 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 		opt(o)
 	}
 
+	return parseQuery(query, o, false)
+}
+
+// copyValues isolates reusable parser results while preserving legacy Parse's
+// pointer-sharing behavior for configured defaults and injected comparisons.
+func parseQuery(query string, o *optionQuery, copyValues bool) (*Query, error) {
 	// Determine the effective key names based on the underscore prefix option.
 	kFields, kSort, kLimit, kOffset := keyFields, keySort, keyLimit, keyOffset
 	if o.UnderscorePrefix != nil && !*o.UnderscorePrefix {
@@ -208,9 +214,17 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 
 	if result.Offset == nil && o.DefaultOffset != nil {
 		result.Offset = o.DefaultOffset
+		if copyValues {
+			offset := *result.Offset
+			result.Offset = &offset
+		}
 	}
 	if result.Limit == nil && o.DefaultLimit != nil {
 		result.Limit = o.DefaultLimit
+		if copyValues {
+			limit := *result.Limit
+			result.Limit = &limit
+		}
 	}
 
 	// Apply per-key defaults for keys not present in the query (after alias resolution).
@@ -231,6 +245,9 @@ func Parse(query string, opts ...OptionQuery) (*Query, error) {
 	}
 
 	for key, value := range o.Value {
+		if copyValues {
+			value = cloneParserComparison(value)
+		}
 		if result.Values == nil {
 			result.Values = make(map[string][]*ExpressionCmp)
 		}

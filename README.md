@@ -68,9 +68,64 @@ values must be encoded as `%26` and `%7C`: `name=R%26D` matches `R&D`, while
 operators are separated. Encoded parentheses (`%28` and `%29`) remain supported
 as grouping syntax; comma-separated values retain their existing list behavior.
 
+### Reusable Parser
+
+Use `query.NewParser` to configure a parser once and reuse it across requests:
+
+```go
+// API in package query:
+func NewParser(opts ...OptionQuery) *Parser
+func (parser *Parser) Parse(raw string) (*Query, error)
+func (parser *Parser) ParseWithValidator(raw string, validator *Validator) (*Query, error)
+```
+
+Options run once at construction, not on each parse. This API reuses configuration;
+it adds no cache, parsing rewrite, or depth limit. Existing `query.Parse` and
+`query.ParseWithValidator` remain available.
+
+```go
+// At application startup:
+parser := query.NewParser(query.WithKeyOperator("name", query.OperatorLike))
+
+// Reuse when parsing:
+q, err := parser.Parse("name=foo")
+// Or validate the parsed query:
+q, err = parser.ParseWithValidator("name=foo", validator)
+```
+
+A parser is safe for concurrent parsing provided its transform callbacks are
+concurrency safe and shared custom expression values are immutable. Default
+limit/offset and injected comparisons are copied for each result; injected
+`[]string` and `[]bool` values are also copied. Other reference-valued
+`ExpressionCmp.Value` types remain shared and must not be mutated.
+For request-dependent authorization options, use the existing
+`query.Parse` per request or keep authorization in separate logic. Never capture
+request context in a shared parser.
+
+A handler factory keeps static options near the handler without rebuilding the
+parser on each request:
+
+```go
+func searchHandler() http.HandlerFunc {
+    parser := query.NewParser(query.WithKeyOperator("name", query.OperatorLike))
+    return func(w http.ResponseWriter, r *http.Request) {
+        q, err := parser.Parse(r.URL.RawQuery)
+        if err != nil {
+            http.Error(w, err.Error(), http.StatusBadRequest)
+            return
+        }
+        // Use q with an adapter to execute the search.
+        _ = q
+    }
+}
+
+// Instantiate the factory once during route registration, not per request:
+mux.HandleFunc("/search", searchHandler())
+```
+
 ### Parse Options
 
-Options can be passed to `query.Parse` to customize parsing behavior:
+Options can be passed to `query.Parse` or `query.NewParser` to customize parsing behavior:
 
 #### WithKeyOperator
 
@@ -193,7 +248,7 @@ if err != nil {
     // handle error
 }
 
-// or pass with when parsing
-query, err := query.Parse(rawQuery, query.WithValidator(validator))
+// or pass it when parsing
+query, err := query.ParseWithValidator(rawQuery, validator)
 // ...
 ```

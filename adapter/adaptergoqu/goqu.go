@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
@@ -32,7 +33,7 @@ func expression(q *query.Query, opt *option) []exp.Expression {
 
 	if len(q.Where) > 0 {
 		where := []exp.Expression{}
-		stack := [][]goqu.Expression{{}}
+		stack := [][]goqu.Expression{make([]goqu.Expression, 0, len(q.Where))}
 		err := q.Walk(func(t query.Token) error {
 			currentStack := &stack[len(stack)-1]
 			switch t.Type {
@@ -48,8 +49,9 @@ func expression(q *query.Query, opt *option) []exp.Expression {
 					return fmt.Errorf("unexpected expression type: %T", t.Expression)
 				}
 			case query.WalkStart:
-				// add new stack
-				stack = append(stack, []goqu.Expression{})
+				// WalkStart is emitted only for non-nil logical expressions.
+				group := t.Expression.(*query.ExpressionLogic)
+				stack = append(stack, make([]goqu.Expression, 0, len(group.List)))
 			case query.WalkEnd:
 				if exprLogic, ok := t.Expression.(*query.ExpressionLogic); ok {
 					e, err := exprLogicToGoqu(exprLogic, *currentStack)
@@ -244,11 +246,12 @@ func exprCmpToGoqu(e *query.ExpressionCmp, rename map[string]string) (goqu.Expre
 		// For JSONB containment (@>) operator
 		return goqu.L("? @> ?", fieldI, e.Value), nil
 	case query.OperatorJIn:
-		// For JSONB array "has any" (?|) operator
-		return goqu.L("? ?| "+buildArrayLiteral(e.Value), fieldI), nil
+		// Keep the operator and array in an argument-free literal so goqu writes
+		// them together instead of scanning every character for placeholders.
+		return goqu.L("? ?", fieldI, goqu.L("?| "+buildArrayLiteral(e.Value))), nil
 	case query.OperatorNJIn:
 		// For negated JSONB array "has any" (NOT ?|) operator
-		return goqu.L("NOT (? ?| "+buildArrayLiteral(e.Value)+")", fieldI), nil
+		return goqu.L("NOT (? ?)", fieldI, goqu.L("?| "+buildArrayLiteral(e.Value))), nil
 	}
 
 	return nil, fmt.Errorf("unsupported operator: [%s]", e.Operator)
@@ -299,14 +302,37 @@ func commaSplitGoquFn(op query.OperatorCmpType, fieldI exp.IdentifierExpression)
 // The value is expected to be []string from the jin/njin operators.
 func buildArrayLiteral(v any) string {
 	values, ok := v.([]string)
-	if !ok {
+	if !ok || len(values) == 0 {
 		return "array[]"
 	}
 
-	quoted := make([]string, len(values))
-	for i, s := range values {
-		quoted[i] = "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	size := len("array[]") + len(values)*3 - 1
+	for _, s := range values {
+		size += len(s) + strings.Count(s, "'")
 	}
-
-	return "array[" + strings.Join(quoted, ",") + "]"
+	var b strings.Builder
+	b.Grow(size)
+	b.WriteString("array[")
+	for i, s := range values {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('\'')
+		// Match the old goqu literal scanner's handling of invalid UTF-8 too.
+		if !utf8.ValidString(s) {
+			s = strings.Map(func(r rune) rune { return r }, s)
+		}
+		for {
+			part, rest, found := strings.Cut(s, "'")
+			b.WriteString(part)
+			if !found {
+				break
+			}
+			b.WriteString("''")
+			s = rest
+		}
+		b.WriteByte('\'')
+	}
+	b.WriteByte(']')
+	return b.String()
 }
