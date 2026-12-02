@@ -94,11 +94,14 @@ func TestValidationRegressionExistingScope(t *testing.T) {
 	for _, rule := range []struct {
 		name string
 		opt  optionValidateFunc
+		// listRule rejects operators other than eq and in, which could match
+		// values outside an allow list or inside a deny list.
+		listRule bool
 	}{
-		{"min", WithMin("2")},
-		{"max", WithMax("4")},
-		{"in", WithIn("3")},
-		{"notin", WithNotIn("5")},
+		{"min", WithMin("2"), false},
+		{"max", WithMax("4"), false},
+		{"in", WithIn("3"), true},
+		{"notin", WithNotIn("5"), true},
 	} {
 		v, err := NewValidator(WithValue("member", rule.opt))
 		if err != nil {
@@ -122,9 +125,13 @@ func TestValidationRegressionExistingScope(t *testing.T) {
 			{"nin_ignored", OperatorNIn, "invalid", false},
 		} {
 			t.Run(rule.name+"/"+tc.name, func(t *testing.T) {
+				wantErr := tc.wantErr
+				if rule.listRule && (tc.op == OperatorNe || tc.op == OperatorNIn) {
+					wantErr = true
+				}
 				q := New().AddWhere(NewExpressionCmp(tc.op, "member", tc.value))
-				if err := q.Validate(v); (err != nil) != tc.wantErr {
-					t.Errorf("Validate() = %v, wantErr %v", err, tc.wantErr)
+				if err := q.Validate(v); (err != nil) != wantErr {
+					t.Errorf("Validate() = %v, wantErr %v", err, wantErr)
 				}
 			})
 		}

@@ -2,6 +2,7 @@ package query
 
 import (
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 )
@@ -25,6 +26,9 @@ type Validator struct {
 	offset []func(q *Query) error
 	limit  []func(q *Query) error
 	sort   []func(q *Query) error
+
+	// limitMax replaces a missing or zero (unlimited) limit after validation.
+	limitMax *uint64
 }
 
 type (
@@ -123,7 +127,7 @@ func WithSort(opts ...optionValidateFunc) OptionValidateSet {
 // ////////////////////////////////////////////////////////////////////////////
 
 // WithMin to validate the minimum of a value.
-//   - Usable for 'WithValue', WithSort', 'WithLimit'
+//   - Usable for 'WithValue', 'WithLimit', 'WithOffset'
 func WithMin(min string) optionValidateFunc {
 	return func(key string, v *Validator, t funcType) error {
 		vMinBig, ok := new(big.Float).SetString(min)
@@ -136,7 +140,7 @@ func WithMin(min string) optionValidateFunc {
 			v.offset = append(v.offset, func(q *Query) error {
 				if q.Offset != nil {
 					if new(big.Float).SetUint64(*q.Offset).Cmp(vMinBig) < 0 {
-						return fmt.Errorf("offset [%d] is less than min [%s]", q.Offset, min)
+						return fmt.Errorf("offset [%d] is less than min [%s]", *q.Offset, min)
 					}
 				}
 
@@ -146,7 +150,7 @@ func WithMin(min string) optionValidateFunc {
 			v.limit = append(v.limit, func(q *Query) error {
 				if q.Limit != nil {
 					if new(big.Float).SetUint64(*q.Limit).Cmp(vMinBig) < 0 {
-						return fmt.Errorf("limit [%d] is less than min [%s]", q.Limit, min)
+						return fmt.Errorf("limit [%d] is less than min [%s]", *q.Limit, min)
 					}
 				}
 				return nil
@@ -185,6 +189,8 @@ func WithMin(min string) optionValidateFunc {
 
 // WithMax to validate the maximum of a value.
 //   - Usable for 'WithValue', 'WithLimit', 'WithOffset'
+//   - With 'WithLimit', a missing or zero (unlimited) limit is set to the
+//     maximum by Validate, so the limit can never exceed it.
 func WithMax(max string) optionValidateFunc {
 	return func(key string, v *Validator, t funcType) error {
 		vMaxBig, ok := new(big.Float).SetString(max)
@@ -197,17 +203,22 @@ func WithMax(max string) optionValidateFunc {
 			v.offset = append(v.offset, func(q *Query) error {
 				if q.Offset != nil {
 					if new(big.Float).SetUint64(*q.Offset).Cmp(vMaxBig) > 0 {
-						return fmt.Errorf("offset [%d] is greater than max [%s]", q.Offset, max)
+						return fmt.Errorf("offset [%d] is greater than max [%s]", *q.Offset, max)
 					}
 				}
 
 				return nil
 			})
 		case limitType:
+			// Limits above MaxInt64 are rejected by SQL databases, so such a
+			// maximum is treated as no cap.
+			if limitMax, _ := vMaxBig.Uint64(); limitMax > 0 && limitMax <= math.MaxInt64 && (v.limitMax == nil || limitMax < *v.limitMax) {
+				v.limitMax = &limitMax
+			}
 			v.limit = append(v.limit, func(q *Query) error {
 				if q.Limit != nil {
 					if new(big.Float).SetUint64(*q.Limit).Cmp(vMaxBig) > 0 {
-						return fmt.Errorf("limit [%d] is greater than max [%s]", q.Limit, max)
+						return fmt.Errorf("limit [%d] is greater than max [%s]", *q.Limit, max)
 					}
 				}
 				return nil
@@ -246,6 +257,8 @@ func WithMax(max string) optionValidateFunc {
 
 // WithIn checks if the value is in the list of values.
 //   - Usable for 'WithValue', 'WithSort', 'WithValues', 'WithFields'
+//   - With 'WithValue', only the eq and in operators are accepted; any other
+//     operator (ne, like, nin, ...) could match values outside the list.
 func WithIn(values ...string) optionValidateFunc {
 	valuesMap := make(map[string]struct{}, len(values))
 	for _, val := range values {
@@ -287,7 +300,10 @@ func WithIn(values ...string) optionValidateFunc {
 		case valueType:
 			v.value[key] = append(v.value[key], func(q *Query) error {
 				for _, cmp := range q.Values[key] {
-					if (cmp.Operator == OperatorEq || cmp.Operator == OperatorIn) && cmp.Value != nil {
+					if cmp.Operator != OperatorEq && cmp.Operator != OperatorIn {
+						return fmt.Errorf("operator [%s] is not allowed for a value list check", cmp.Operator)
+					}
+					if cmp.Value != nil {
 						cmpIn, ok := validationStrings(cmp.Value)
 						if !ok {
 							return fmt.Errorf("value [%v] is not a string for in", cmp.Value)
@@ -311,6 +327,8 @@ func WithIn(values ...string) optionValidateFunc {
 
 // WithNotIn checks if the value is not in the list of values.
 //   - Usable for 'WithValue', 'WithSort', 'WithValues', 'WithFields'
+//   - With 'WithValue', only the eq and in operators are accepted; any other
+//     operator (ne, like, nin, ...) could match the excluded values.
 func WithNotIn(values ...string) optionValidateFunc {
 	valuesMap := make(map[string]struct{}, len(values))
 	for _, val := range values {
@@ -352,7 +370,10 @@ func WithNotIn(values ...string) optionValidateFunc {
 		case valueType:
 			v.value[key] = append(v.value[key], func(q *Query) error {
 				for _, cmp := range q.Values[key] {
-					if (cmp.Operator == OperatorEq || cmp.Operator == OperatorIn) && cmp.Value != nil {
+					if cmp.Operator != OperatorEq && cmp.Operator != OperatorIn {
+						return fmt.Errorf("operator [%s] is not allowed for a value list check", cmp.Operator)
+					}
+					if cmp.Value != nil {
 						cmpIn, ok := validationStrings(cmp.Value)
 						if !ok {
 							return fmt.Errorf("value [%v] is not a string for in", cmp.Value)
@@ -578,6 +599,11 @@ func (q *Query) Validate(v *Validator) error {
 		if err := fn(q); err != nil {
 			return fmt.Errorf("validate limit: %w", err)
 		}
+	}
+
+	if v.limitMax != nil && (q.Limit == nil || *q.Limit == 0) {
+		limit := *v.limitMax
+		q.Limit = &limit
 	}
 
 	for _, fn := range v.sort {

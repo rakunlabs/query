@@ -1,6 +1,9 @@
 package query
 
-import "strconv"
+import (
+	"fmt"
+	"strconv"
+)
 
 type Query struct {
 	Values map[string][]*ExpressionCmp
@@ -12,7 +15,8 @@ type Query struct {
 	Limit  *uint64
 }
 
-// GetValues flattens string and boolean values, omitting nulls.
+// GetValues flattens values to strings, omitting nulls. Values other than
+// strings and booleans are formatted with fmt.Sprint.
 func (q *Query) GetValues(v string) []string {
 	if values, ok := q.Values[v]; ok {
 		result := make([]string, 0, len(values))
@@ -29,8 +33,10 @@ func (q *Query) GetValues(v string) []string {
 				for _, b := range value {
 					result = append(result, strconv.FormatBool(b))
 				}
+			case string:
+				result = append(result, value)
 			default:
-				result = append(result, v.Value.(string))
+				result = append(result, fmt.Sprint(value))
 			}
 		}
 
@@ -40,7 +46,7 @@ func (q *Query) GetValues(v string) []string {
 	return nil
 }
 
-// GetValue returns the first string or boolean scalar, skipping nulls and empty lists.
+// GetValue returns the first scalar as a string, skipping nulls and empty lists.
 // It returns an empty string when no scalar exists.
 func (q *Query) GetValue(v string) string {
 	if values, ok := q.Values[v]; ok {
@@ -58,8 +64,10 @@ func (q *Query) GetValue(v string) string {
 				if len(value) > 0 {
 					return strconv.FormatBool(value[0])
 				}
+			case string:
+				return value
 			default:
-				return v.Value.(string)
+				return fmt.Sprint(value)
 			}
 		}
 	}

@@ -62,11 +62,11 @@ There are a list of `[ ]` operators that can be used in the query string:
 | `jin` | JSONB array has any (?&#124;) | `tags[jin]=admin,editor` | `tags ?&#124; array['admin','editor']` |
 | `njin` | JSONB array has none (NOT ?&#124;) | `tags[njin]=admin,editor` | `NOT (tags ?&#124; array['admin','editor'])` |
 
-`_limit` and `_offset` are used to limit the number of rows returned. _0_ limit means no limit.  
+`_limit` and `_offset` are used to limit the number of rows returned. _0_ limit means no limit (unless a validator sets `WithLimit(WithMax(...))`).  
 `_fields` is used to select the fields to be returned, comma separated.  
-`_sort` is used to sort the result set, can be prefixed with `-` to indicate descending order and comma separated to indicate multiple fields.  
+`_sort` is used to sort the result set, can be prefixed with `-` to indicate descending order (or `+` for ascending) and comma separated to indicate multiple fields.  
 `[]` empty operator means `in` operator.  
-Paranteses `()` can be used to group expressions, `|` is used for OR operation and `&` is used for AND operation.
+Paranteses `()` can be used to group expressions, `|` is used for OR operation and `&` is used for AND operation. Unbalanced parentheses are treated as plain characters.
 
 Pass `URL.RawQuery` without unescaping it first. Literal ampersands and pipes in
 values must be encoded as `%26` and `%7C`: `name=R%26D` matches `R&D`, while
@@ -219,8 +219,10 @@ q, err := query.Parse("name[ilike]=foo",
 - `WithMin` is used to validate the minimum of value, value must be a number.
 
 For per-field value validation, `WithIn`, `WithNotIn`, `WithMin`, and `WithMax`
-check non-null `eq` and `in` comparisons. Combine them with `WithOperator` when
-other operators must be rejected. These value checks do not replace application
+check non-null `eq` and `in` comparisons. `WithIn` and `WithNotIn` reject every
+other operator (`ne`, `like`, `nin`, ...), since those could match values outside
+the list. Combine `WithMin` and `WithMax` with `WithOperator` when other operators
+must be rejected. These value checks do not replace application
 authorization or trusted access-control predicates.
 
 `query.WithOffset` is used to validate the offset value.
@@ -230,6 +232,7 @@ authorization or trusted access-control predicates.
 
 `query.WithLimit` is used to validate the limit value.
 - `WithMax` is used to validate the maximum of limit, value must be a number.
+  A missing or `0` (no limit) limit is set to the maximum, so `_limit=0` cannot bypass it.
 - `WithMin` is used to validate the minimum of limit, value must be a number.
 - `WithNotAllowed` is used to validate the limit value that are not allowed.
 

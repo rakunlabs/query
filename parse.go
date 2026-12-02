@@ -154,6 +154,10 @@ func parseQuery(query string, o *optionQuery, copyValues bool) (*Query, error) {
 		// input such as "size[gte]=10") still routes to the special handling instead
 		// of silently becoming a filter value.
 		field := getKey(key)
+		if field == kSort {
+			// A raw "+" is the ascending prefix, not an encoded space.
+			value = strings.ReplaceAll(value, "+", "%2B")
+		}
 		if field == kFields || field == kSort || field == kLimit || field == kOffset {
 			value, err = url.QueryUnescape(value)
 			if err != nil {
@@ -490,8 +494,27 @@ func parseFilterExpr(key, value string, keyType map[string]ValueType, keyOperato
 	}
 }
 
+// isParentheses reports whether value is wrapped in a single pair of matching
+// parentheses, so "(a=1)|(b=2)" is not stripped to "a=1)|(b=2".
 func isParentheses(value string) bool {
-	return strings.HasPrefix(value, "(") && strings.HasSuffix(value, ")")
+	if !strings.HasPrefix(value, "(") || !strings.HasSuffix(value, ")") {
+		return false
+	}
+
+	depth := 0
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i == len(value)-1
+			}
+		}
+	}
+
+	return false
 }
 
 func isParenthesesAny(value string) bool {
@@ -500,21 +523,37 @@ func isParenthesesAny(value string) bool {
 
 // split with & or | respecting parentheses depth.
 // Uses index-based slicing to avoid allocating a strings.Builder per segment.
+// Parentheses without a match cannot be grouping syntax, so they are treated
+// as literal characters; otherwise a stray "(" in a value would swallow all
+// following parameters.
 func split(value string, delim byte) []string {
 	// Count delimiters at depth 0 to pre-size the result slice.
 	n := 1
 	depth := 0
+	balanced := true
 	for i := 0; i < len(value); i++ {
 		switch value[i] {
 		case '(':
 			depth++
 		case ')':
 			depth--
+			if depth < 0 {
+				balanced = false
+			}
 		case delim:
 			if depth == 0 {
 				n++
 			}
 		}
+	}
+	if depth != 0 {
+		balanced = false
+	}
+
+	var literal []bool
+	if !balanced {
+		literal = unmatchedParentheses(value)
+		n = strings.Count(value, string(delim)) + 1
 	}
 
 	result := make([]string, 0, n)
@@ -522,6 +561,9 @@ func split(value string, delim byte) []string {
 	depth = 0
 
 	for i := 0; i < len(value); i++ {
+		if literal != nil && literal[i] {
+			continue
+		}
 		switch value[i] {
 		case '(':
 			depth++
@@ -542,4 +584,27 @@ func split(value string, delim byte) []string {
 	}
 
 	return result
+}
+
+// unmatchedParentheses marks the positions of parentheses that have no match.
+func unmatchedParentheses(value string) []bool {
+	literal := make([]bool, len(value))
+	open := make([]int, 0, 8)
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '(':
+			open = append(open, i)
+		case ')':
+			if len(open) == 0 {
+				literal[i] = true
+				continue
+			}
+			open = open[:len(open)-1]
+		}
+	}
+	for _, i := range open {
+		literal[i] = true
+	}
+
+	return literal
 }
