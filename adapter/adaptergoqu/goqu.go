@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
@@ -246,12 +245,12 @@ func exprCmpToGoqu(e *query.ExpressionCmp, rename map[string]string) (goqu.Expre
 		// For JSONB containment (@>) operator
 		return goqu.L("? @> ?", fieldI, e.Value), nil
 	case query.OperatorJIn:
-		// Keep the operator and array in an argument-free literal so goqu writes
-		// them together instead of scanning every character for placeholders.
-		return goqu.L("? ?", fieldI, goqu.L("?| "+buildArrayLiteral(e.Value))), nil
+		// The ?| operator sits in an argument-free literal so goqu does not
+		// treat it as a placeholder.
+		return goqu.L("? ? ?", fieldI, goqu.L("?|"), arrayExpression(e.Value)), nil
 	case query.OperatorNJIn:
 		// For negated JSONB array "has any" (NOT ?|) operator
-		return goqu.L("NOT (? ?)", fieldI, goqu.L("?| "+buildArrayLiteral(e.Value))), nil
+		return goqu.L("NOT (? ? ?)", fieldI, goqu.L("?|"), arrayExpression(e.Value)), nil
 	}
 
 	return nil, fmt.Errorf("unsupported operator: [%s]", e.Operator)
@@ -298,41 +297,20 @@ func commaSplitGoquFn(op query.OperatorCmpType, fieldI exp.IdentifierExpression)
 	}
 }
 
-// buildArrayLiteral constructs a SQL array literal from a value.
-// The value is expected to be []string from the jin/njin operators.
-func buildArrayLiteral(v any) string {
+// arrayExpression builds a SQL array from the []string value of the jin/njin
+// operators. Elements are passed as arguments, so goqu binds them in prepared
+// mode and escapes them with the dialect's rules otherwise. PostgreSQL cannot
+// infer the type of an empty array, so that case is cast explicitly.
+func arrayExpression(v any) exp.LiteralExpression {
 	values, ok := v.([]string)
 	if !ok || len(values) == 0 {
-		return "array[]"
+		return goqu.L("array[]::text[]")
 	}
 
-	size := len("array[]") + len(values)*3 - 1
-	for _, s := range values {
-		size += len(s) + strings.Count(s, "'")
-	}
-	var b strings.Builder
-	b.Grow(size)
-	b.WriteString("array[")
+	args := make([]any, len(values))
 	for i, s := range values {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteByte('\'')
-		// Match the old goqu literal scanner's handling of invalid UTF-8 too.
-		if !utf8.ValidString(s) {
-			s = strings.Map(func(r rune) rune { return r }, s)
-		}
-		for {
-			part, rest, found := strings.Cut(s, "'")
-			b.WriteString(part)
-			if !found {
-				break
-			}
-			b.WriteString("''")
-			s = rest
-		}
-		b.WriteByte('\'')
+		args[i] = s
 	}
-	b.WriteByte(']')
-	return b.String()
+
+	return goqu.L("array["+strings.Repeat("?,", len(values)-1)+"?]", args...)
 }

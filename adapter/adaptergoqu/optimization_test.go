@@ -15,22 +15,25 @@ import (
 	"github.com/rakunlabs/query/adapter/adaptergoqu"
 )
 
-// Keep the pre-optimization escaping and literal construction independent of
-// the adapter. These tests compare SQL generation, not database acceptance or
-// execution (in particular, ?| is not supported by every dialect below).
+// Build the expected jin/njin expression independently of the adapter: array
+// elements are goqu arguments, so they are bound in prepared mode and escaped
+// by the dialect otherwise. These tests compare SQL generation, not database
+// acceptance or execution (in particular, ?| is not supported by every dialect below).
 func optimizationOldJSONExpression(op query.OperatorCmpType, field string, value any) goqu.Expression {
-	array := "array[]"
-	if values, ok := value.([]string); ok {
-		quoted := make([]string, len(values))
+	array := goqu.L("array[]::text[]")
+	if values, ok := value.([]string); ok && len(values) > 0 {
+		placeholders := make([]string, len(values))
+		args := make([]any, len(values))
 		for i, s := range values {
-			quoted[i] = "'" + strings.ReplaceAll(s, "'", "''") + "'"
+			placeholders[i] = "?"
+			args[i] = s
 		}
-		array = "array[" + strings.Join(quoted, ",") + "]"
+		array = goqu.L("array["+strings.Join(placeholders, ",")+"]", args...)
 	}
 	if op == query.OperatorNJIn {
-		return goqu.L("NOT (? ?| "+array+")", goqu.I(field))
+		return goqu.L("NOT (? ? ?)", goqu.I(field), goqu.L("?|"), array)
 	}
-	return goqu.L("? ?| "+array, goqu.I(field))
+	return goqu.L("? ? ?", goqu.I(field), goqu.L("?|"), array)
 }
 
 type optimizationSQLDataset interface {

@@ -32,6 +32,12 @@ sql, params, err := adaptergoqu.Select(query, goqu.From("test")).ToSQL()
 // Params: [foo bar bar 1 10 5]
 ```
 
+> [!WARNING]
+> `adaptergoqu` generates parameterized SQL by default; use it to execute queries.
+> `adaptergoqu.WithParameterized(false)` inlines values and is intended for logging and debugging.
+> Its safety depends on the dialect's escaping rules: on PostgreSQL it requires
+> `standard_conforming_strings = on` (the default since 9.1), otherwise a backslash in a value can break out of the string literal.
+
 If some value separated by `,` it will be converted to `IN` operator.  
 There are a list of `[ ]` operators that can be used in the query string:  
 `eq, ne, gt, lt, gte, lte, like, ilike, nlike, nilike, in, nin, is, not, kv, jin, njin`

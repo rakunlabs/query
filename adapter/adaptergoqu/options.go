@@ -31,6 +31,10 @@ func WithDefaultSelect(selects ...string) Option {
 
 // WithParameterized sets whether to use parameterized queries.
 //   - Default is true.
+//   - Non-parameterized SQL inlines values and is intended for logging and
+//     debugging. Its safety depends on the dialect's escaping: on PostgreSQL it
+//     requires standard_conforming_strings = on, otherwise a backslash in a
+//     value can break out of the string literal.
 func WithParameterized(parameterized bool) Option {
 	return func(o *option) {
 		o.Parameterized = parameterized

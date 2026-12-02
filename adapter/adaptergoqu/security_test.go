@@ -2,6 +2,8 @@ package adaptergoqu_test
 
 import (
 	"fmt"
+	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -131,6 +133,36 @@ func TestSafeIdentifiers(t *testing.T) {
 		q := &query.Query{Select: []string{field}, Sort: []query.ExpressionSort{{Field: field}}, Where: []query.Expression{query.NewExpressionCmp(query.OperatorEq, field, "value")}}
 		if _, _, err := adaptergoqu.Select(q, goqu.From("test")).ToSQL(); err != nil {
 			t.Errorf("%q: %v", field, err)
+		}
+	}
+}
+
+// jin/njin values must never be embedded verbatim: a backslash before a quote
+// would close the string under backslash-escaping (MySQL, PostgreSQL with
+// standard_conforming_strings=off).
+func TestJSONArrayValuesNotInlined(t *testing.T) {
+	payload := `\') OR 1=1--`
+	for _, op := range []string{"jin", "njin"} {
+		q, err := query.Parse("tags[" + op + "]=a," + url.QueryEscape(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dialect := range []string{"default", "postgres", "mysql", "sqlite3"} {
+			sql, args, err := adaptergoqu.Select(q, goqu.Dialect(dialect).From("test")).ToSQL()
+			if err != nil {
+				t.Fatalf("%s/%s: %v", op, dialect, err)
+			}
+			if strings.Contains(sql, "OR 1=1") || !reflect.DeepEqual(args, []any{"a", payload}) {
+				t.Fatalf("%s/%s prepared: value inlined: %q %v", op, dialect, sql, args)
+			}
+		}
+
+		sql, _, err := adaptergoqu.Select(q, goqu.Dialect("mysql").From("test"), adaptergoqu.WithParameterized(false)).ToSQL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(sql, `array['a','\\\') OR 1=1--']`) {
+			t.Fatalf("%s/mysql: value not escaped with dialect rules: %q", op, sql)
 		}
 	}
 }
